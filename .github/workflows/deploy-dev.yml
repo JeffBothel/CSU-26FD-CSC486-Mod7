@@ -6,12 +6,15 @@ on:
       root_resource_group_name:
         description: 'Root resource group name'
         required: true
+        default: 'csu26fd-csc486-mod7'
       arm_location:
         description: 'ARM location'
         required: true
+        default: 'westus3'
       foundry_public_ip:
         description: 'Public IP address for the Microsoft Foundry service'
         required: true
+        default: '209.206.74.194'
 
 jobs:
   deploy:
