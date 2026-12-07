@@ -155,11 +155,25 @@ resource "azurerm_subnet" "inbound_subnet" {
 
 # Azure Subnet for outbound access within the virtual network
 resource "azurerm_subnet" "outbound_subnet" {
-  name                 = "outbound-${local.root_resource_group_name}"
-  resource_group_name  = azurerm_resource_group.root.name
-  virtual_network_name = azurerm_virtual_network.vnet.name
-  address_prefixes     = ["10.0.2.0/24"]
-  depends_on           = [azurerm_virtual_network.vnet]
+  name                            = "outbound-${local.root_resource_group_name}"
+  resource_group_name             = azurerm_resource_group.root.name
+  virtual_network_name            = azurerm_virtual_network.vnet.name
+  address_prefixes                = ["10.0.2.0/24"]
+  depends_on                      = [azurerm_virtual_network.vnet]
+  default_outbound_access_enabled = true
+
+  service_endpoint {
+    service = "Microsoft.CognitiveServices"
+  }
+
+  delegation {
+    name = "function-app"
+
+    service_delegation {
+      name    = "Microsoft.App/environments"
+      actions = ["Microsoft.Network/virtualNetworks/subnets/join/action"]
+    }
+  }
 }
 
 # Foundry encryption key for securing sensitive data
@@ -180,13 +194,14 @@ resource "azurerm_key_vault_key" "foundry_encryption_key" {
 
 # Microsoft Foundry service instance
 resource "azurerm_cognitive_account" "foundry_service" {
-  name                       = "fs-${local.root_resource_group_name}"
-  location                   = azurerm_resource_group.root.location
-  resource_group_name        = azurerm_resource_group.root.name
-  kind                       = "AIServices"
-  sku_name                   = "S0"
-  custom_subdomain_name      = "fs-${local.root_resource_group_name}"
-  project_management_enabled = true
+  name                          = "fs-${local.root_resource_group_name}"
+  location                      = azurerm_resource_group.root.location
+  resource_group_name           = azurerm_resource_group.root.name
+  kind                          = "AIServices"
+  sku_name                      = "S0"
+  custom_subdomain_name         = "fs-${local.root_resource_group_name}"
+  project_management_enabled    = true
+  public_network_access_enabled = true
   depends_on = [
     azurerm_log_analytics_workspace.log_analytics,
     azurerm_application_insights.app_insights,
@@ -204,12 +219,7 @@ resource "azurerm_cognitive_account" "foundry_service" {
   }
 
   network_acls {
-    default_action = "Deny"
-    ip_rules       = [local.foundry_public_ip]
-
-    virtual_network_rules {
-      subnet_id = azurerm_subnet.inbound_subnet.id
-    }
+    default_action = "Allow"
   }
   tags = {
     environment = local.environment

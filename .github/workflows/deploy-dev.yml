@@ -12,7 +12,7 @@ on:
         required: true
         default: 'westus3'
       foundry_public_ip:
-        description: 'Public IP address for the Microsoft Foundry service'
+        description: 'Public IP address allowed to access Azure AI Search'
         required: true
         default: '209.206.74.194'
 

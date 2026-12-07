@@ -18,13 +18,15 @@ on:
         required: true
       foundry_public_ip:
         type: string
-        description: 'Public IP address for the Microsoft Foundry service'
+        description: 'Public IP address allowed to access Azure AI Search'
         required: true
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
+    outputs:
+      function_app_name: ${{ steps.function_app.outputs.name }}
     permissions:
       contents: read
       id-token: write
@@ -79,3 +81,36 @@ jobs:
       - name: Terraform Apply
         run: |
           terraform apply -input=false tfplan
+
+      - name: Get Function App name
+        id: function_app
+        run: |
+          name="$(terraform output -raw function_app_name)"
+          test -n "$name"
+          printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
+
+  deploy-function:
+    needs: deploy
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Login to Azure
+        uses: azure/login@v3
+        with:
+          tenant-id: ${{ secrets.ARM_TENANT_ID }}
+          client-id: ${{ secrets.ARM_CLIENT_ID }}
+          subscription-id: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+
+      - name: Deploy Function App code
+        uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ needs.deploy.outputs.function_app_name }}
+          package: function_app
+          remote-build: true
+          respect-funcignore: true

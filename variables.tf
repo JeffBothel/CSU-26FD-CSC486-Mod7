@@ -77,9 +77,9 @@ variable "ARM_LOCATION" {
   }
 }
 
-# Configuration of a public IP address for the Microsoft Foundry service to be accessible from action
+# Configuration of the public IP address allowed to reach Azure AI Search
 variable "FOUNDRY_PUBLIC_IP" {
-  description = "The public IP address that will be used to access the Microsoft Foundry service."
+  description = "The public IP address allowed to access Azure AI Search."
   type        = string
 
   validation {

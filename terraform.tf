@@ -9,8 +9,14 @@ terraform {
       source  = "hashicorp/azurerm"
       version = ">= 5.15.0"
     }
+    azapi = {
+      source  = "Azure/azapi"
+      version = ">= 2.9.0, < 3.0.0"
+    }
   }
 }
+
+provider "azapi" {}
 
 provider "azurerm" {
   subscription_id = local.arm_subscription_id
