@@ -1,10 +1,10 @@
-# 🔮 fundamentum-Fabricae-Aetheris
+# CSC486 Module 7
 
-*Lay the first stone of the Aether Forge.*
+This repository contains coursework for CSC486 at Colorado State University Global (CSU Global), 2026 Fall D Term.
 
-This CybercloudMage invocation uses Terraform to provision a Microsoft Foundry account and its first project on Azure. It raises the network, monitoring, and supporting services in the same deployment. GitHub Actions runs the deployment using OpenID Connect (OIDC).
+Terraform provisions a Microsoft Foundry account and project on Azure, along with networking, monitoring, and supporting services. GitHub Actions runs the deployment using OpenID Connect (OIDC).
 
-## ⚒️ What the forge provisions
+## Resources provisioned
 
 | Area | Resources |
 | --- | --- |
@@ -25,7 +25,7 @@ Terraform also configures the Function App's system-assigned identity to invoke 
 
 The Function host also uses the system-assigned identity for its storage account, with the Blob Data Owner, Queue Data Contributor, and Table Data Contributor roles. A separate **user-assigned managed identity** with Blob Data Contributor access is used for the Flex deployment package. Neither identity is the GitHub deployment service principal or the personal Entra identity used to retrieve a function key.
 
-## 📜 Invoke the dev deployment
+## Deploy the development environment
 
 The [dev workflow](.github/workflows/deploy-dev.yml) runs on demand from the GitHub **Actions** tab. It calls the [reusable deployment workflow](.github/workflows/workflow-deploy.yml), which signs in to Azure, initializes the remote backend, validates the configuration, saves and applies a Terraform plan, then publishes the Function App code. The repository currently provides a manual entry point for `dev`.
 
@@ -69,7 +69,7 @@ On the first apply, after the host storage roles are assigned, Terraform runs a 
 
 After deployment, confirm that function key retrieval succeeds, that the system-assigned identity has storage access, and that the `POST /api/agent` call reaches Foundry. A second plan should not replace the app or reintroduce the legacy setting. Avoid printing keys or Terraform state, which may contain secrets.
 
-## ⚡ Run and publish the Function App
+## Run and publish the Function App
 
 The [`function_app`](function_app/) directory is a Python 3.14 Azure Functions v2 project. Its `POST /api/agent` function requires a function key when hosted in Azure. Terraform provisions the app and sets the project endpoint and agent name; the deployment workflow publishes the code after a successful apply.
 
@@ -151,7 +151,7 @@ Treat the function key as a secret: do not print it, commit it, or share it in l
 - **HTTP 401 or 403:** check the function key and any access restrictions. **HTTP 400:** provide valid JSON with a nonempty `message` string. **HTTP 500 or 502:** inspect Application Insights for configuration, Foundry access, or agent invocation errors; the HTTP response intentionally omits the underlying exception.
 - **Function not found:** confirm the code deployment job succeeded and list discovered functions with `az functionapp function list --resource-group $resourceGroup --name $appName --output table`. The function name is `invoke_agent`; its HTTP route is `/api/agent`.
 
-## 🧪 Validate the configuration
+## Validate the configuration
 
 Use Terraform `>= 1.17.0, < 1.18.0` and Python 3. Run these commands from the repository root without Azure credentials.
 
@@ -165,6 +165,6 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 
 The [validation workflow](.github/workflows/validate-terraform.yml) runs these checks on relevant pull requests and pushes to `main`. The [Terraform tests](tests/deployment.tftest.hcl) create only local random IDs and use mocked providers to check generated names, role assignments, and networking. The Python tests exercise RBAC polling and Function App migration safeguards. Verifying Azure permissions and the deployed request path requires a live deployment and the PowerShell test above.
 
-## 📄 License
+## License
 
 [Apache License 2.0](LICENSE).
