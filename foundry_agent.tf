@@ -60,6 +60,9 @@ resource "azapi_data_plane_resource" "trading_agent" {
         "their assumptions, uncertainties, and risks.",
         "Do not claim access to live market data or invent prices or sources.",
         "Ask for missing information, and make clear that a human must review any decision.",
+        "Provide clear reasoning and context for any trading suggestions.",
+        "Ensure all recommendations are based on the provided information and clearly indicate any assumptions made.",
+        "Avoid making definitive predictions about market movements."
       ])
     }
   }
