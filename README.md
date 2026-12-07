@@ -17,6 +17,14 @@ This CybercloudMage invocation uses Terraform to provision a Microsoft Foundry a
 
 Terraform also configures the Function App's system-assigned identity to invoke the agent. Foundry project connections are outside its current scope.
 
+### How requests and identities work
+
+1. The deployment workflow authenticates to Azure using the GitHub OIDC service principal. Terraform provisions the infrastructure, model and prompt agent; a separate workflow job publishes `function_app` using a Flex Consumption remote build.
+2. A caller sends a JSON message and a function key to the Function App's `POST /api/agent` endpoint.
+3. The Function App uses its **system-assigned managed identity** and the project-scoped **Foundry Agent Consumer** role to invoke the agent. The agent uses the provisioned GPT-5-mini model and returns text to the caller.
+
+The Function host also uses the system-assigned identity for its storage account, with the Blob Data Owner, Queue Data Contributor, and Table Data Contributor roles. A separate **user-assigned managed identity** with Blob Data Contributor access is used for the Flex deployment package. Neither identity is the GitHub deployment service principal or the personal Entra identity used to retrieve a function key.
+
 ## 📜 Invoke the dev deployment
 
 The [dev workflow](.github/workflows/deploy-dev.yml) runs on demand from the GitHub **Actions** tab. It calls the [reusable deployment workflow](.github/workflows/workflow-deploy.yml), which signs in to Azure, initializes the remote backend, validates the configuration, saves and applies a Terraform plan, then publishes the Function App code. The repository currently provides a manual entry point for `dev`.
@@ -31,7 +39,7 @@ The [dev workflow](.github/workflows/deploy-dev.yml) runs on demand from the Git
    | Deployment subscription and identity | `ARM_SUBSCRIPTION_ID`, `ARM_TENANT_ID`, `ARM_CLIENT_ID` |
    | Existing Azure Storage backend | `TF_BACKEND_SUBSCRIPTION_ID`, `TF_BACKEND_RESOURCE_GROUP_NAME`, `TF_BACKEND_STORAGE_ACCOUNT_NAME` |
 
-3. Prepare the backend storage account and blob container before running the workflow. The workflow uses the same federated identity for deployment and backend access, and the backend subscription is configured independently. The container name is the lowercase GitHub repository owner (`cybercloudmage` for this repository). State is stored at `<repository>/<root_resource_group_name>-<environment>.tfstate`. Reuse the same root name when updating a stack so Terraform opens the same state.
+3. Prepare the backend storage account and blob container before running the workflow. The workflow uses the same federated identity for deployment and backend access, and the backend subscription is configured independently. The container name is the lowercase GitHub repository owner (`jeffbothel` for this repository). State is stored at `<repository>/<root_resource_group_name>-<environment>.tfstate`. Reuse the same root name when updating a stack so Terraform opens the same state.
 
 ### Run the workflow
 
@@ -91,6 +99,58 @@ With the virtual environment active, run `python -m unittest discover -s tests -
 
 The workflow uses a Flex Consumption remote build to install Python dependencies. For manual publishing, authenticate with Azure CLI and, from `function_app`, run `func azure functionapp publish <function-app-name>`. Retrieve a function key securely and pass it in the `x-functions-key` header when calling the deployed endpoint.
 
+### Test the deployed agent with PowerShell
+
+Wait for both the infrastructure and Function App deployment jobs to succeed. Install Azure CLI, run `az login`, and select the deployment subscription with `az account set --subscription <subscription-id>` if necessary. Your signed-in identity needs permission to read the app and list its function keys; it does not need the Function App's Foundry role to call the HTTP endpoint.
+
+The following uses the default dev names. Change them if you deployed with a different root name. It retrieves the hostname and function-specific default key without printing the key:
+
+```powershell
+$resourceGroup = "rg-csu26fd-csc486-mod7"
+$appName = "fnc-csu26fd-csc486-mod7"
+
+$hostname = az functionapp show `
+  --resource-group $resourceGroup `
+  --name $appName `
+  --query properties.defaultHostName -o tsv
+if ($LASTEXITCODE -ne 0 -or -not $hostname) {
+    throw "Could not retrieve the Function App hostname."
+}
+
+$functionKey = az functionapp function keys list `
+  --resource-group $resourceGroup `
+  --name $appName `
+  --function-name invoke_agent `
+  --query default -o tsv
+if ($LASTEXITCODE -ne 0 -or -not $functionKey) {
+    throw "Could not retrieve the function key."
+}
+
+$body = @{
+    message = "Explain three risks to consider before making a trading decision."
+} | ConvertTo-Json
+
+$result = Invoke-RestMethod `
+  -Method Post `
+  -Uri "https://$hostname/api/agent" `
+  -Headers @{ "x-functions-key" = $functionKey } `
+  -ContentType "application/json" `
+  -Body $body
+
+$result.response
+```
+
+An HTTP 200 response contains a JSON `response` string. Change `message` to provide the market information you want analyzed. The agent has no live market-data feed and does not execute trades; review its output before acting. Model calls incur usage charges.
+
+Treat the function key as a secret: do not print it, commit it, or share it in logs or chat. When finished, remove it from the PowerShell session with `Remove-Variable functionKey`.
+
+### Troubleshoot the deployed test
+
+- **Key retrieval fails with authorization denied:** check the signed-in account, selected subscription, and permission to list function keys. This is separate from the deployment principal's and Function App identity's roles.
+- **Key retrieval returns `Bad Request` or a host runtime error:** check the Function App's Application Insights traces for host storage authentication errors. The earlier AzureRM-generated `AzureWebJobsStorage` connection string could override the identity-based settings; see [Function App state migration and host storage](#function-app-state-migration-and-host-storage). Do not share connection strings or keys.
+- **HTTP 401 or 403:** check the function key and any access restrictions. **HTTP 400:** provide valid JSON with a nonempty `message` string. **HTTP 500 or 502:** inspect Application Insights for configuration, Foundry access, or agent invocation errors; the HTTP response intentionally omits the underlying exception.
+- **Function not found:** confirm the code deployment job succeeded and list discovered functions with `az functionapp function list --resource-group $resourceGroup --name $appName --output table`. The function name is `invoke_agent`; its HTTP route is `/api/agent`.
+
 ## 🧪 Validate the configuration
 
 Use Terraform `>= 1.17.0, < 1.18.0` and Python 3. Run these commands from the repository root without Azure credentials.
@@ -103,7 +163,7 @@ terraform test -no-color
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-The [validation workflow](.github/workflows/validate-terraform.yml) runs these checks on relevant pull requests and pushes to `main`. The [Terraform tests](tests/deployment.tftest.hcl) create only local random IDs and use mocked providers to check generated names, role assignments, and networking. The Python tests exercise RBAC polling, including retries, timeout, and immediate failure for other errors. Verifying the service principal’s inherited Azure grant and any conditions on it requires a live deployment.
+The [validation workflow](.github/workflows/validate-terraform.yml) runs these checks on relevant pull requests and pushes to `main`. The [Terraform tests](tests/deployment.tftest.hcl) create only local random IDs and use mocked providers to check generated names, role assignments, and networking. The Python tests exercise RBAC polling and Function App migration safeguards. Verifying Azure permissions and the deployed request path requires a live deployment and the PowerShell test above.
 
 ## 📄 License
 
