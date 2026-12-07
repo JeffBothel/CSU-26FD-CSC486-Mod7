@@ -17,6 +17,95 @@ Terraform provisions a Microsoft Foundry account and project on Azure, along wit
 
 Terraform also configures the Function App's system-assigned identity to invoke the agent. Foundry project connections are outside its current scope.
 
+## Architecture
+
+The diagram shows the Terraform-managed resources and the main deployment and request paths. Dashed lines represent identity, configuration, or optional network relationships.
+
+```mermaid  
+flowchart TB
+    USER["Caller<br/>PowerShell or HTTP client"]
+    GHA["GitHub Actions<br/>Terraform and function deployment"]
+    SP["Deployment service principal<br/>GitHub OIDC"]
+    STATE["Existing Terraform state<br/>Azure Storage backend"]
+
+    subgraph RG["Azure resource group"]
+        subgraph NETWORK["Virtual network: 10.0.0.0/16"]
+            subgraph INBOUND["Inbound subnet: 10.0.1.0/24"]
+                PE["Function private endpoint<br/>Private endpoint NIC"]
+            end
+            OUTBOUND["Outbound subnet: 10.0.2.0/24<br/>Delegated to Microsoft.App/environments"]
+        end
+        DNS["Private DNS zone<br/>privatelink.azurewebsites.net"]
+
+        subgraph COMPUTE["Function hosting"]
+            PLAN["Flex Consumption plan<br/>FC1 Linux"]
+            FUNC["Function App<br/>Python 3.14"]
+            SYS["Function system-assigned identity"]
+            UAMI["Deployment user-assigned identity"]
+        end
+
+        subgraph DATA["Storage and supporting services"]
+            STORAGE["Storage account<br/>Standard LRS"]
+            PACKAGE["Private blob container<br/>function-deployments"]
+            TOPIC["Storage Event Grid system topic<br/>Platform-created"]
+            COSMOS["Azure Cosmos DB<br/>Standard, session consistency"]
+            SEARCH["Azure AI Search<br/>Standard, IP restricted"]
+        end
+
+        subgraph FOUNDRY["Microsoft Foundry"]
+            ACCOUNT["Foundry account<br/>AIServices S0"]
+            PROJECT["Foundry project"]
+            AGENT["Trading analysis prompt agent"]
+            MODEL["GPT-5-mini deployment<br/>GlobalStandard"]
+        end
+
+        subgraph SECURITY["Key management"]
+            VAULT["Key Vault<br/>Standard, Azure RBAC"]
+            KEY["RSA key<br/>2048-bit"]
+        end
+
+        subgraph MONITORING["Monitoring"]
+            AI["Application Insights"]
+            LAW["Log Analytics workspace<br/>Terraform-managed"]
+            ACTION["Smart Detection action group<br/>Platform-created"]
+        end
+    end
+
+    MANAGEDLAW["Application Insights managed workspace<br/>Outside this resource group"]
+
+    GHA -->|"OIDC authentication"| SP
+    GHA -->|"Read and write state"| STATE
+    SP -->|"Terraform provisions resources and agent"| ACCOUNT
+    SP -->|"Publishes function code"| FUNC
+    USER ==>|"HTTPS POST /api/agent<br/>Function key"| FUNC
+    USER -.->|"Optional private network path"| PE
+    PE -->|"Private access"| FUNC
+    DNS -.->|"Resolves private endpoint"| PE
+    DNS -.->|"Linked to virtual network"| NETWORK
+    FUNC -.->|"VNet integration"| OUTBOUND
+    PLAN -->|"Hosts"| FUNC
+    FUNC -.->|"Assigned runtime identity"| SYS
+    FUNC -.->|"Assigned deployment identity"| UAMI
+    SYS -.->|"Host storage roles"| STORAGE
+    SYS -.->|"Foundry Agent Consumer role"| PROJECT
+    UAMI -.->|"Blob Data Contributor"| STORAGE
+    STORAGE -->|"Contains"| PACKAGE
+    STORAGE -->|"Event source"| TOPIC
+    FUNC -->|"Deployment package"| PACKAGE
+    FUNC ==>|"Invoke configured agent"| AGENT
+    ACCOUNT -->|"Contains"| PROJECT
+    ACCOUNT -->|"Hosts"| MODEL
+    PROJECT -->|"Contains"| AGENT
+    AGENT -->|"Uses"| MODEL
+    VAULT -->|"Contains"| KEY
+    FUNC -->|"Application telemetry"| AI
+    AI -->|"Workspace-based telemetry"| MANAGEDLAW
+    FUNC -->|"FunctionAppLogs and metrics"| LAW
+    VAULT -->|"Audit logs"| LAW
+```
+
+In the current deployment, Application Insights uses a separately managed workspace; Function App diagnostics and Key Vault audit logs use the Terraform-managed workspace. The Event Grid system topic, private endpoint NIC, and Smart Detection action group are platform-created auxiliary resources. Cosmos DB, Azure AI Search, and the Key Vault key are provisioned but are not connected to the agent in this configuration.
+
 ### How requests and identities work
 
 1. The deployment workflow authenticates to Azure using the GitHub OIDC service principal. Terraform provisions the infrastructure, model and prompt agent; a separate workflow job publishes `function_app` using a Flex Consumption remote build.
