@@ -40,16 +40,6 @@ mock_provider "azurerm" {
     }
   }
 
-  mock_resource "azurerm_function_app_flex_consumption" {
-    defaults = {
-      id = "/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-testdeploy0/providers/Microsoft.Web/sites/fnc-testdeploy0"
-      identity = {
-        principal_id = "66666666-6666-6666-6666-666666666666"
-        tenant_id    = "11111111-1111-1111-1111-111111111111"
-      }
-    }
-  }
-
   mock_resource "azurerm_virtual_network" {
     defaults = {
       id = "/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-testdeploy0/providers/Microsoft.Network/virtualNetworks/vnet-testdeploy0"
@@ -90,6 +80,18 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = azapi_resource.function_app
+  override_during = plan
+  values = {
+    id = "/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-testdeploy0/providers/Microsoft.Web/sites/fnc-testdeploy0"
+    identity = {
+      principal_id = "66666666-6666-6666-6666-666666666666"
+      tenant_id    = "11111111-1111-1111-1111-111111111111"
+    }
+  }
+}
+
 # Use the real random provider so this catches invalid generated name lengths.
 # Only local random IDs are applied; Azure resources and provisioners never run.
 run "generated_names" {
@@ -109,7 +111,7 @@ run "deployment_permissions_and_networking" {
   }
 
   assert {
-    condition     = azurerm_service_plan.function_app.sku_name == "FC1" && azurerm_function_app_flex_consumption.function_app.virtual_network_subnet_id == azurerm_subnet.outbound_subnet.id
+    condition     = azurerm_service_plan.function_app.sku_name == "FC1" && azapi_resource.function_app.body.properties.virtualNetworkSubnetId == azurerm_subnet.outbound_subnet.id
     error_message = "The Flex Consumption Function App must integrate with the outbound subnet."
   }
 
@@ -119,7 +121,7 @@ run "deployment_permissions_and_networking" {
   }
 
   assert {
-    condition     = azurerm_function_app_flex_consumption.function_app.public_network_access_enabled && azurerm_private_endpoint.function_app.subnet_id == azurerm_subnet.inbound_subnet.id && one(azurerm_private_endpoint.function_app.private_service_connection).private_connection_resource_id == azurerm_function_app_flex_consumption.function_app.id
+    condition     = azapi_resource.function_app.body.properties.publicNetworkAccess == "Enabled" && azurerm_private_endpoint.function_app.subnet_id == azurerm_subnet.inbound_subnet.id && one(azurerm_private_endpoint.function_app.private_service_connection).private_connection_resource_id == azapi_resource.function_app.id
     error_message = "Public access must be enabled and the private endpoint must remain on the inbound subnet."
   }
 
@@ -134,12 +136,12 @@ run "deployment_permissions_and_networking" {
   }
 
   assert {
-    condition     = azurerm_role_assignment.function_app_foundry_agent_consumer.scope == azurerm_cognitive_account_project.foundry_project.id && azurerm_role_assignment.function_app_foundry_agent_consumer.principal_id == azurerm_function_app_flex_consumption.function_app.identity[0].principal_id && endswith(azurerm_role_assignment.function_app_foundry_agent_consumer.role_definition_id, "/eed3b665-ab3a-47b6-8f48-c9382fb1dad6")
+    condition     = azurerm_role_assignment.function_app_foundry_agent_consumer.scope == azurerm_cognitive_account_project.foundry_project.id && azurerm_role_assignment.function_app_foundry_agent_consumer.principal_id == azapi_resource.function_app.identity[0].principal_id && endswith(azurerm_role_assignment.function_app_foundry_agent_consumer.role_definition_id, "/eed3b665-ab3a-47b6-8f48-c9382fb1dad6")
     error_message = "The Function App's system identity must have Foundry Agent Consumer access to the project."
   }
 
   assert {
-    condition     = azurerm_function_app_flex_consumption.function_app.app_settings["FOUNDRY_PROJECT_ENDPOINT"] == local.foundry_project_endpoint && azurerm_function_app_flex_consumption.function_app.app_settings["FOUNDRY_AGENT_NAME"] == azapi_data_plane_resource.trading_agent.name
+    condition     = local.function_app_settings["FOUNDRY_PROJECT_ENDPOINT"] == local.foundry_project_endpoint && local.function_app_settings["FOUNDRY_AGENT_NAME"] == azapi_data_plane_resource.trading_agent.name
     error_message = "The Function App must target the configured Foundry project and agent."
   }
 
@@ -149,7 +151,7 @@ run "deployment_permissions_and_networking" {
   }
 
   assert {
-    condition     = azurerm_function_app_flex_consumption.function_app.storage_authentication_type == "UserAssignedIdentity" && azurerm_role_assignment.function_app_deployment_storage.principal_id == azurerm_user_assigned_identity.function_app_deployment.principal_id && azurerm_function_app_flex_consumption.function_app.app_settings["AzureWebJobsStorage__accountName"] == azurerm_storage_account.storage_account.name
+    condition     = azapi_resource.function_app.body.properties.functionAppConfig.deployment.storage.authentication.type == "UserAssignedIdentity" && azapi_resource.function_app.body.properties.functionAppConfig.deployment.storage.authentication.userAssignedIdentityResourceId == azurerm_user_assigned_identity.function_app_deployment.id && azurerm_role_assignment.function_app_deployment_storage.principal_id == azurerm_user_assigned_identity.function_app_deployment.principal_id && local.function_app_settings["AzureWebJobsStorage__accountName"] == azurerm_storage_account.storage_account.name && !contains(keys(local.function_app_settings), "AzureWebJobsStorage")
     error_message = "Deployment and host storage must use the configured managed identities."
   }
 

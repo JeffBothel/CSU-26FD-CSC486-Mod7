@@ -28,7 +28,7 @@ resource "azurerm_role_assignment" "deployment_foundry_user" {
 resource "azurerm_role_assignment" "function_app_foundry_agent_consumer" {
   scope                            = azurerm_cognitive_account_project.foundry_project.id
   role_definition_id               = "/subscriptions/${local.arm_subscription_id}/providers/Microsoft.Authorization/roleDefinitions/eed3b665-ab3a-47b6-8f48-c9382fb1dad6"
-  principal_id                     = azurerm_function_app_flex_consumption.function_app.identity[0].principal_id
+  principal_id                     = azapi_resource.function_app.identity[0].principal_id
   principal_type                   = "ServicePrincipal"
   skip_service_principal_aad_check = true
 }

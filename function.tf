@@ -29,42 +29,95 @@ resource "azurerm_role_assignment" "function_app_deployment_storage" {
   skip_service_principal_aad_check = true
 }
 
-resource "azurerm_function_app_flex_consumption" "function_app" {
-  name                              = "fnc-${local.root_resource_group_name}"
-  resource_group_name               = azurerm_resource_group.root.name
-  location                          = azurerm_resource_group.root.location
-  service_plan_id                   = azurerm_service_plan.function_app.id
-  virtual_network_subnet_id         = azurerm_subnet.outbound_subnet.id
-  public_network_access_enabled     = true
-  https_only                        = true
-  storage_container_type            = "blobContainer"
-  storage_container_endpoint        = "${azurerm_storage_account.storage_account.primary_blob_endpoint}${azurerm_storage_container.function_app.name}"
-  storage_authentication_type       = "UserAssignedIdentity"
-  storage_user_assigned_identity_id = azurerm_user_assigned_identity.function_app_deployment.id
-  runtime_name                      = "python"
-  runtime_version                   = "3.14"
+moved {
+  from = azurerm_function_app_flex_consumption.function_app
+  to   = azapi_resource.function_app
+}
 
-  site_config {
-    application_insights_connection_string = azurerm_application_insights.app_insights.connection_string
-  }
+resource "azapi_resource" "function_app" {
+  type      = "Microsoft.Web/sites@2024-04-01"
+  name      = "fnc-${local.root_resource_group_name}"
+  parent_id = azurerm_resource_group.root.id
+  location  = azurerm_resource_group.root.location
 
   identity {
     type         = "SystemAssigned, UserAssigned"
     identity_ids = [azurerm_user_assigned_identity.function_app_deployment.id]
   }
 
-  app_settings = {
-    AzureWebJobsStorage__accountName = azurerm_storage_account.storage_account.name
-    FOUNDRY_PROJECT_ENDPOINT         = local.foundry_project_endpoint
-    FOUNDRY_AGENT_NAME               = local.foundry_agent_name
+  body = {
+    kind = "functionapp,linux"
+    properties = {
+      serverFarmId           = azurerm_service_plan.function_app.id
+      virtualNetworkSubnetId = azurerm_subnet.outbound_subnet.id
+      publicNetworkAccess    = "Enabled"
+      httpsOnly              = true
+      functionAppConfig = {
+        deployment = {
+          storage = {
+            type  = "blobContainer"
+            value = "${azurerm_storage_account.storage_account.primary_blob_endpoint}${azurerm_storage_container.function_app.name}"
+            authentication = {
+              type                           = "UserAssignedIdentity"
+              userAssignedIdentityResourceId = azurerm_user_assigned_identity.function_app_deployment.id
+            }
+          }
+        }
+        runtime = {
+          name    = "python"
+          version = "3.14"
+        }
+        scaleAndConcurrency = {
+          instanceMemoryMB     = 2048
+          maximumInstanceCount = 100
+        }
+      }
+      siteConfig = {
+        appSettings = [
+          for name, value in local.function_app_settings : {
+            name  = name
+            value = value
+          }
+        ]
+      }
+    }
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 
   depends_on = [azurerm_role_assignment.function_app_deployment_storage]
 }
 
+locals {
+  function_app_settings = {
+    APPLICATIONINSIGHTS_CONNECTION_STRING = azurerm_application_insights.app_insights.connection_string
+    AzureWebJobsStorage__accountName      = azurerm_storage_account.storage_account.name
+    FOUNDRY_PROJECT_ENDPOINT              = local.foundry_project_endpoint
+    FOUNDRY_AGENT_NAME                    = local.foundry_agent_name
+  }
+}
+
+resource "terraform_data" "function_app_storage_cleanup" {
+  triggers_replace = [azapi_resource.function_app.id]
+
+  provisioner "local-exec" {
+    command = "bash \"${path.module}/scripts/remove-legacy-function-storage-setting.sh\""
+    environment = {
+      FUNCTION_APP_NAME = azapi_resource.function_app.name
+      RESOURCE_GROUP    = azurerm_resource_group.root.name
+      SUBSCRIPTION_ID   = local.arm_subscription_id
+      STORAGE_ACCOUNT   = azurerm_storage_account.storage_account.name
+    }
+  }
+
+  depends_on = [azurerm_role_assignment.function_app_storage]
+}
+
 output "function_app_name" {
   description = "Name of the Function App to which application code is deployed."
-  value       = azurerm_function_app_flex_consumption.function_app.name
+  value       = azapi_resource.function_app.name
 }
 
 # Private endpoint for inbound connections to the Function App
@@ -76,7 +129,7 @@ resource "azurerm_private_endpoint" "function_app" {
 
   private_service_connection {
     name                           = "psc-${local.root_resource_group_name}-function-app"
-    private_connection_resource_id = azurerm_function_app_flex_consumption.function_app.id
+    private_connection_resource_id = azapi_resource.function_app.id
     is_manual_connection           = false
     subresource_names              = ["sites"]
   }
@@ -101,7 +154,7 @@ resource "azurerm_private_dns_zone_virtual_network_link" "function_app" {
 # Configuration of the logging to the workspaces that are defined for Azure Log Analytics
 resource "azurerm_monitor_diagnostic_setting" "function_app" {
   name                       = "diag-${local.root_resource_group_name}-function-app"
-  target_resource_id         = azurerm_function_app_flex_consumption.function_app.id
+  target_resource_id         = azapi_resource.function_app.id
   log_analytics_workspace_id = azurerm_log_analytics_workspace.log_analytics.id
 
   enabled_log {
@@ -123,7 +176,7 @@ resource "azurerm_role_assignment" "function_app_storage" {
 
   scope                            = azurerm_storage_account.storage_account.id
   role_definition_name             = each.value
-  principal_id                     = azurerm_function_app_flex_consumption.function_app.identity[0].principal_id
+  principal_id                     = azapi_resource.function_app.identity[0].principal_id
   principal_type                   = "ServicePrincipal"
   skip_service_principal_aad_check = true
 }

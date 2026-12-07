@@ -78,6 +78,11 @@ jobs:
         run: |
           terraform plan -input=false -out=tfplan
 
+      - name: Check Function App migration plan
+        run: |
+          set -o pipefail
+          terraform show -json tfplan | python3 scripts/check-function-migration-plan.py
+
       - name: Terraform Apply
         run: |
           terraform apply -input=false tfplan

@@ -53,9 +53,17 @@ Before creating the agent, Terraform also uses [a readiness script](scripts/wait
 
 Flex Consumption requires the `Microsoft.App` resource provider to be registered for subnet delegation. The Function App is publicly reachable so the GitHub-hosted runner can deploy; its HTTP endpoints are also publicly reachable and require appropriate authentication. The private endpoint remains available to networks with virtual network connectivity and working private DNS. The Foundry account and storage account are publicly reachable; network access to Foundry does not grant authorization. Verify Flex Consumption availability in the chosen region and allow time for the deployment identity's storage role assignment to propagate.
 
+### Function App state migration and host storage
+
+The Function App is managed by AzAPI to avoid the AzureRM Flex resource's [legacy storage setting issue](https://github.com/hashicorp/terraform-provider-azurerm/issues/29149). A Terraform `moved` block transfers existing state to the AzAPI resource; it does not intentionally recreate the app. Before the first apply, use the existing backend and inputs to generate and review a plan. Confirm the app is moved rather than created or destroyed, and that its identities, private endpoint, and role assignments are preserved. The workflow rejects plans containing deletions during this migration; local applies do not run that workflow check. The app also has `prevent_destroy`, so intentional deletion or replacement requires explicitly removing that protection first.
+
+On the first apply, after the host storage roles are assigned, Terraform runs a cleanup script using the authenticated Azure CLI. It verifies `AzureWebJobsStorage__accountName` and removes the conflicting exact-name `AzureWebJobsStorage` setting if present. Updating app settings can restart the app. The deployment principal needs permission to read and update Function App settings, and local Terraform applies require Azure CLI authenticated to the same subscription. Add any custom app settings to the Terraform configuration; an app configuration update can overwrite settings managed outside it.
+
+After deployment, confirm that function key retrieval succeeds, that the system-assigned identity has storage access, and that the `POST /api/agent` call reaches Foundry. A second plan should not replace the app or reintroduce the legacy setting. Avoid printing keys or Terraform state, which may contain secrets.
+
 ## ⚡ Run and publish the Function App
 
-The [`function_app`](function_app/) directory is a Python 3.14 Azure Functions v2 project. Its `GET /api/hello` and `POST /api/agent` functions require a function key when hosted in Azure. Terraform provisions the app and sets the project endpoint and agent name; the deployment workflow publishes the code after a successful apply.
+The [`function_app`](function_app/) directory is a Python 3.14 Azure Functions v2 project. Its `POST /api/agent` function requires a function key when hosted in Azure. Terraform provisions the app and sets the project endpoint and agent name; the deployment workflow publishes the code after a successful apply.
 
 For local development, install Python 3.14, Azure Functions Core Tools v4, and Azurite, then run:
 
@@ -67,7 +75,7 @@ pip install -r requirements.txt
 cp local.settings.example.json local.settings.json
 ```
 
-Start Azurite separately, then run `func start` in `function_app`. Call `http://localhost:7071/api/hello`; Core Tools does not enforce function keys locally by default. Local settings are ignored by Git and are not published.
+Start Azurite separately, then run `func start` in `function_app`. Core Tools does not enforce function keys locally by default. Local settings are ignored by Git and are not published.
 
 For local agent calls, fill `FOUNDRY_PROJECT_ENDPOINT` and `FOUNDRY_AGENT_NAME` in `local.settings.json` and sign in with `az login`. The local identity needs Foundry Agent Consumer access to the project. In Azure the function uses its system-assigned identity instead. Send a message with:
 
